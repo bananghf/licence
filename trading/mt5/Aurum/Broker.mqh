@@ -128,12 +128,11 @@ string Enter(const Signal &signal, datetime bar)
    double entry = side > 0 ? quote.ask : quote.bid;
    double tick = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
    if(tick <= 0) return "Неизвестен шаг цены";
-   double ticks = MathCeil(signal.distance/tick - 1e-8);
-   double distance = ticks * tick;
-   double sl = NormalizeDouble(entry - side*distance, _Digits);
-   double tp = NormalizeDouble(entry + side*MathCeil(ticks*REWARD)*tick, _Digits);
+   Levels levels = Protection(signal, entry, tick);
+   double sl = NormalizeDouble(levels.stop, _Digits);
+   double tp = NormalizeDouble(levels.target, _Digits);
    double minStop = SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
-   if(sl <= 0 || tp <= 0 || distance - (quote.ask-quote.bid) < minStop)
+   if(sl <= 0 || tp <= 0 || side*(entry-sl) - (quote.ask-quote.bid) < minStop)
       return "Недопустимый стоп для этого контракта";
 
    // OrderCalcProfit accounts for the broker's contract and deposit currency.

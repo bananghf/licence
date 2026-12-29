@@ -5,6 +5,7 @@
 #ifndef __MQL5__
 #include <cmath>
 inline double MathFloor(double x) { return std::floor(x); }
+inline double MathCeil(double x) { return std::ceil(x); }
 inline bool MathIsValidNumber(double x) { return std::isfinite(x); }
 #endif
 
@@ -64,6 +65,18 @@ bool Tradable(double spread, double distance)
 {
    return MathIsValidNumber(spread) && MathIsValidNumber(distance) &&
           distance > 0 && spread >= 0 && spread <= distance * 0.15;
+}
+
+// Round in ticks, not decimal places. Discard floating-point noise at
+// exact tick boundaries before rounding the protective distance up.
+struct Levels { double stop, target; };
+Levels Protection(const Signal &signal, double entry, double tick)
+{
+   double ticks = MathCeil(signal.distance/tick - 1e-8);
+   Levels levels;
+   levels.stop = entry - signal.side*ticks*tick;
+   levels.target = entry + signal.side*MathCeil(ticks*REWARD)*tick;
+   return levels;
 }
 
 // Day is YYYYMMDD in broker time. A daily recovery cannot undo a trip;

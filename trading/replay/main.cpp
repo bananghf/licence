@@ -182,9 +182,8 @@ class Replay {
             reserved += ((side * (q - p.stop) + SLIP) * OZ + FEE) * p.lots;
         }
         const double entry = bid + (side > 0 ? spread : 0);
-        const double distance = std::ceil(signal.distance / point) * point;
-        const double stop = entry - side * distance;
-        const double target = entry + side * std::ceil(REWARD * distance / point) * point;
+        const auto [stop, target] = Protection(signal, entry, point);
+        const double distance = side * (entry - stop);
         const double budget = Budget(guard, equity(bid), reserved, static_cast<int>(book.size()));
         const double lots = Lots(budget, (distance + 2 * SLIP) * OZ + 2 * FEE, .01, .01, 100);
         if (lots == 0 || side * (q - stop) <= point * 1e-7 || std::min(stop, target) <= 0) {
@@ -245,6 +244,7 @@ public:
                   << "Стопы: дневных=" << daily << " от пика=" << guard.hardStop << '\n'
                   << "USD: старт=" << initial << " итог=" << balance << " P&L нетто=" << balance - initial
                   << " (комиссия уже учтена: " << fees << ")\n"
+                  << "Остаток риска на новый вход в конце: " << Budget(guard, balance, 0, 0) << " USD\n"
                   << "Макс. просадка equity: " << maxDD << " USD, " << std::setprecision(4) << maxPct << "%\n";
     }
 };

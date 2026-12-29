@@ -47,6 +47,23 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(out, self.invoke("--sample"))
         self.assertRegex(out, r"сделки: [1-9]")
 
+    def test_conversion_never_silently_merges_different_prices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "source.csv"
+            bar = "2025.10.26,19:00,2000,2002,1998,2000,0\n"
+            path.write_text(bar + bar + bar.replace("1998", "1997"))
+            cmd = [sys.executable, Path(__file__).with_name("convert_csv.py"), path,
+                   "--spread-points", "200"]
+            raw = subprocess.check_output(cmd, text=True)
+            self.assertEqual(len(raw.splitlines()), 4)
+            result = subprocess.run(cmd + ["--skip-repeated-hour"], check=True,
+                                    capture_output=True, text=True)
+            header, first, conflict = result.stdout.splitlines()
+            self.assertEqual(header, HEADER)
+            self.assertTrue(first.endswith("\t200"))
+            self.assertIn("skipped: 1", result.stderr)
+            self.replay([first, conflict], ok=False)
+
     def test_strict_input(self):
         good = next(rows(BASE))
         for bad in ["", HEADER, good.replace("\t", ","), good + "\t",
