@@ -1,4 +1,4 @@
-// Навчальний приклад з використанням ШІ. Дані синтетичні.
+// Навчальний аналізатор варіанта 9. Дані синтетичні.
 package main
 
 import (
@@ -6,10 +6,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"population-analyzer/analyzer"
+	"population-analyzer/dataset"
+	"population-analyzer/files"
+	"population-analyzer/report"
 
 	"github.com/compilyator/VNTU_GoLang/labs/Lab2Data/population"
 )
@@ -17,9 +22,19 @@ import (
 const help = `population-analyzer — варіант 9. Населення країни
 Показник: населення за рік, 500–100000 тис. осіб.
 Команди: analyze, help, version
-analyze --count N --subject КРАЇНА [--seed S]
-N: 5–100. Назва країни: 1–100 символів.
-Приклад: analyze --count 8 --subject "New Zealand" --seed 42`
+
+online (типовий режим):
+  analyze --count N --subject КРАЇНА [--seed S] [--save PATH] [--report PATH]
+  N: 5–100. Назва країни: 1–100 символів.
+  --save і --report створюють лише новий файл. Наявний файл не перезаписується.
+
+offline:
+  analyze --mode offline [--input PATH] [--report PATH]
+  Типовий вхідний файл: dataset.json у поточному каталозі.
+  --count, --subject, --seed і --save в offline заборонені.
+  Генератор в offline не викликається.
+
+Приклад: analyze --count 8 --subject "New Zealand" --seed 42 --save dataset.json`
 
 type source func(int, string, *int64) ([]int, error)
 
@@ -31,47 +46,60 @@ func generate(n int, country string, seed *int64) ([]int, error) {
 }
 
 type options struct {
+	mode    string
 	count   int
 	country string
 	seed    *int64
+	save    string
+	input   string
+	report  string
+	seen    map[string]bool
 }
 
 func parse(args []string) (options, error) {
-	var opt options
+	opt := options{mode: "online", input: "dataset.json", seen: map[string]bool{}}
 	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	seen := make(map[string]bool)
-	for _, key := range []string{"count", "subject", "seed"} {
-		fs.Func(key, key, func(value string) error {
-			if seen[key] {
-				return fmt.Errorf("повтор прапорця --%s", key)
+	mark := func(key, value string) error {
+		if opt.seen[key] {
+			return fmt.Errorf("повтор прапорця --%s", key)
+		}
+		opt.seen[key] = true
+		switch key {
+		case "mode":
+			opt.mode = value
+		case "count":
+			n, err := strconv.Atoi(value)
+			if err != nil {
+				return fmt.Errorf("кількість не є цілим числом")
 			}
-			seen[key] = true
-			switch key {
-			case "count":
-				n, err := strconv.Atoi(value)
-				if err != nil {
-					return fmt.Errorf("кількість не є цілим числом")
-				}
-				opt.count = n
-			case "subject":
-				opt.country = strings.TrimSpace(value)
-			case "seed":
-				s, err := strconv.ParseInt(value, 10, 64)
-				if err != nil {
-					return fmt.Errorf("потрібне ціле число int64")
-				}
-				opt.seed = &s
+			opt.count = n
+		case "subject":
+			opt.country = strings.TrimSpace(value)
+		case "seed":
+			s, err := strconv.ParseInt(value, 10, 64)
+			if err != nil {
+				return fmt.Errorf("потрібне ціле число int64")
 			}
-			return nil
-		})
+			opt.seed = &s
+		case "save":
+			opt.save = value
+		case "input":
+			opt.input = value
+		case "report":
+			opt.report = value
+		}
+		return nil
+	}
+	for _, key := range []string{"mode", "count", "subject", "seed", "save", "input", "report"} {
+		key := key
+		fs.Func(key, key, func(value string) error { return mark(key, value) })
 	}
 	for i, arg := range args {
 		if arg == "--" {
 			return opt, fmt.Errorf("зайвий роздільник --")
 		}
-		if (arg == "--subject" || arg == "-subject") && i+1 < len(args) &&
-			strings.HasPrefix(args[i+1], "-") {
+		if (arg == "--subject" || arg == "-subject") && i+1 < len(args) && strings.HasPrefix(args[i+1], "-") {
 			return opt, fmt.Errorf("для назви з дефісом вкажіть --subject=-Назва")
 		}
 	}
@@ -81,23 +109,62 @@ func parse(args []string) (options, error) {
 	if fs.NArg() != 0 {
 		return opt, fmt.Errorf("зайві аргументи")
 	}
-	if !seen["count"] || !seen["subject"] {
-		return opt, fmt.Errorf("необхідні --count і --subject")
+	if opt.mode != "online" && opt.mode != "offline" {
+		return opt, fmt.Errorf("невідомий режим")
 	}
-	return opt, analyzer.Validate(opt.count, opt.country)
+	for _, key := range []string{"save", "input", "report"} {
+		if opt.seen[key] {
+			var path string
+			switch key {
+			case "save":
+				path = opt.save
+			case "input":
+				path = opt.input
+			case "report":
+				path = opt.report
+			}
+			if strings.TrimSpace(path) == "" {
+				return opt, fmt.Errorf("порожній шлях --%s", key)
+			}
+		}
+	}
+	if opt.mode == "online" {
+		if opt.seen["input"] {
+			return opt, fmt.Errorf("--input заборонений в online")
+		}
+		if !opt.seen["count"] || !opt.seen["subject"] {
+			return opt, fmt.Errorf("необхідні --count і --subject")
+		}
+		if err := analyzer.Validate(opt.count, opt.country); err != nil {
+			return opt, err
+		}
+	} else {
+		for _, key := range []string{"count", "subject", "seed", "save"} {
+			if opt.seen[key] {
+				return opt, fmt.Errorf("--%s заборонений в offline", key)
+			}
+		}
+	}
+	if opt.seen["save"] && opt.seen["report"] && samePath(opt.save, opt.report) {
+		return opt, fmt.Errorf("--save і --report вказують на один шлях")
+	}
+	return opt, nil
 }
 
-func run(args []string, out, diag io.Writer, load source) int {
+func samePath(a, b string) bool {
+	return filepath.Clean(a) == filepath.Clean(b)
+}
+
+func run(args []string, out, diag io.Writer, load source, now func() time.Time) int {
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
 	if len(args) == 1 && args[0] == "version" {
-		fmt.Fprintln(out, "population-analyzer 1.0.0")
+		fmt.Fprintln(out, "population-analyzer 1.1.0")
 		return 0
 	}
 	if (len(args) == 1 && args[0] == "help") ||
-		(len(args) == 2 && args[0] == "analyze" &&
-			(args[1] == "-h" || args[1] == "--help")) {
+		(len(args) == 2 && args[0] == "analyze" && (args[1] == "-h" || args[1] == "--help")) {
 		fmt.Fprintln(out, help)
 		return 0
 	}
@@ -110,22 +177,70 @@ func run(args []string, out, diag io.Writer, load source) int {
 		fmt.Fprintln(diag, "Помилка аргументів:", err)
 		return 2
 	}
-	values, err := load(opt.count, opt.country, opt.seed)
-	if err != nil {
-		fmt.Fprintln(diag, "Помилка генерації:", err)
-		return 1
+
+	var doc dataset.Document
+	var series analyzer.Series
+	if opt.mode == "online" {
+		values, err := load(opt.count, opt.country, opt.seed)
+		if err != nil {
+			fmt.Fprintln(diag, "Помилка генерації:", err)
+			return 1
+		}
+		series, err = analyzer.NewSeries(opt.country, opt.count, values)
+		if err != nil {
+			fmt.Fprintln(diag, "Помилка даних:", err)
+			return 1
+		}
+		doc = dataset.New(series.Country(), series.Values(), opt.seed, now())
+	} else {
+		var err error
+		doc, series, err = dataset.Load(opt.input)
+		if err != nil {
+			fmt.Fprintln(diag, "Помилка читання:", err)
+			return 1
+		}
 	}
-	series, err := analyzer.NewSeries(opt.country, opt.count, values)
-	if err != nil {
-		fmt.Fprintln(diag, "Помилка даних:", err)
-		return 1
-	}
-	report, err := series.Analyze()
+
+	result, err := series.Analyze()
 	if err != nil {
 		fmt.Fprintln(diag, "Помилка аналізу:", err)
 		return 1
 	}
-	printReport(out, series, report)
+	printReport(out, series, result)
+
+	var jsonBytes, htmlBytes []byte
+	if opt.seen["save"] {
+		jsonBytes, err = dataset.Encode(doc)
+		if err != nil {
+			fmt.Fprintln(diag, "Помилка JSON:", err)
+			return 1
+		}
+	}
+	if opt.seen["report"] {
+		view := report.Build(doc, series, result, opt.mode, now())
+		htmlBytes, err = report.Bytes(view)
+		if err != nil {
+			fmt.Fprintln(diag, "Помилка шаблону:", err)
+			return 1
+		}
+	}
+	if opt.seen["save"] {
+		if err := files.WriteNew(opt.save, jsonBytes); err != nil {
+			fmt.Fprintln(diag, "Помилка запису:", err)
+			return 1
+		}
+		fmt.Fprintln(out, "Збережено JSON:", opt.save)
+	}
+	if opt.seen["report"] {
+		if err := files.WriteNew(opt.report, htmlBytes); err != nil {
+			fmt.Fprintln(diag, "Помилка запису:", err)
+			if opt.seen["save"] {
+				fmt.Fprintln(diag, "JSON уже створено:", opt.save)
+			}
+			return 1
+		}
+		fmt.Fprintln(out, "Збережено HTML:", opt.report)
+	}
 	return 0
 }
 
@@ -150,5 +265,5 @@ func printReport(out io.Writer, s analyzer.Series, r analyzer.Report) {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, generate))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, generate, time.Now))
 }

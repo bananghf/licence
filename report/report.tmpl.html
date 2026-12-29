@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{.Title}}</title>
+  <style>
+    body { margin: 0; font-family: "Segoe UI", "Times New Roman", serif; color: #1c2430; background: #f4f7fb; }
+    main { max-width: 980px; margin: 0 auto; padding: 24px 16px 40px; }
+    h1, h2 { color: #163a5f; }
+    .meta, .note { background: #fff; border: 1px solid #d5deea; border-radius: 10px; padding: 14px 16px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin: 16px 0; }
+    .card { background: #fff; border-top: 4px solid #1f6f8b; border-radius: 8px; padding: 12px; }
+    .card span { display: block; color: #4d5b6a; font-size: 0.9rem; }
+    .card strong { font-size: 1.25rem; }
+    table { width: 100%; border-collapse: collapse; background: #fff; margin: 8px 0 18px; }
+    th, td { border: 1px solid #d5deea; padding: 8px; text-align: left; vertical-align: top; word-break: break-word; }
+    th { background: #e7eef6; }
+    @media (max-width: 640px) { main { padding: 12px; } .card strong { font-size: 1.05rem; } }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{{.Title}}</h1>
+    <section class="meta">
+      <p>Варіант {{.Variant}}. {{.VariantName}}</p>
+      <p>Країна: {{.Subject}}</p>
+      <p>Походження набору: {{.Origin}}</p>
+      <p>Режим поточного запуску: {{.Mode}}</p>
+      <p>Час отримання даних: {{.ObtainedAt}}</p>
+      <p>Час створення звіту: {{.GeneratedAt}}</p>
+      <p>Одиниці вимірювання: {{.Unit}}</p>
+    </section>
+
+    <h2>Показники</h2>
+    <div class="cards">
+      <div class="card"><span>Кількість</span><strong>{{.Count}}</strong></div>
+      <div class="card"><span>Сума</span><strong>{{.Sum}}</strong></div>
+      <div class="card"><span>Мінімум</span><strong>{{.Min}}</strong></div>
+      <div class="card"><span>Максимум</span><strong>{{.Max}}</strong></div>
+      <div class="card"><span>Середнє</span><strong>{{.Mean}}</strong></div>
+    </div>
+
+    <h2>Вихідні значення</h2>
+    <table>
+      <thead><tr><th>Позиція</th><th>Населення</th><th>Одиниця</th></tr></thead>
+      <tbody>
+        {{range .Rows}}
+        <tr><td>{{.Index}}</td><td>{{.Value}}</td><td>{{$.Unit}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+
+    <h2>Категорії</h2>
+    <table>
+      <thead><tr><th>Категорія</th><th>Кількість років</th></tr></thead>
+      <tbody>
+        {{range .Categories}}
+        <tr><td>{{.Name}}</td><td>{{.Count}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+
+    <h2>Повтори</h2>
+    {{if .Repeats}}
+    <table>
+      <thead><tr><th>Значення</th><th>Скільки разів</th></tr></thead>
+      <tbody>
+        {{range .Repeats}}
+        <tr><td>{{.Value}}</td><td>{{.Times}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+    {{else}}
+    <p>Повторів немає.</p>
+    {{end}}
+
+    <section class="note">
+      <h2>Пояснення</h2>
+      <p>Кількість, сума, мінімум, максимум і середнє обчислені заново з вихідного ряду. Середнє в таблиці показників показане з двома знаками після коми, як у консолі. Збережені цілі значення не округлюються.</p>
+      <p>Категорії: мала — до 5000, середня — до 25000, велика — до 60000, дуже велика — понад 60000 тис. осіб. Нульові категорії також показані.</p>
+      <p>Повтори йдуть у порядку першої появи значення в ряді.</p>
+    </section>
+  </main>
+</body>
+</html>
