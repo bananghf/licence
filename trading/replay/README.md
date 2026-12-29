@@ -1,13 +1,20 @@
 # Aurum: офлайн-проверка XAUUSD M1
 
-Из корня репозитория (C++17, для тестов — Python 3):
+Из каталога `trading` (C++17, для тестов — Python 3):
 
 ```sh
-clang++ -std=c++17 -Wall -Wextra -Werror -pedantic trading/replay/main.cpp -o /tmp/aurum-replay
-/tmp/aurum-replay --sample
-/tmp/aurum-replay XAUUSD_M1.tsv --equity 10000 --point 0.01
-python3 trading/replay/test_replay.py /tmp/aurum-replay
+make check
+make sample
+./build/replay XAUUSD_M1.tsv --equity 10000 --point 0.01
 ```
+
+CSV без спреда вида `YYYY.MM.DD,HH:MM,O,H,L,C,V` переводится в TSV явно:
+
+```sh
+python3 replay/convert_csv.py history.csv --spread-points 200 --skip-repeated-hour > history.tsv
+```
+
+`--spread-points` обязателен: исходный файл спред не содержит. `--skip-repeated-hour` убирает только точные повторы строк за предыдущие 60 минут, например при переводе часов, и пишет их число в stderr. Разные цены с одним временем остаются ошибкой прогона.
 
 `--sample` создаёт воспроизводимые **синтетические** бары. Это проверка механики, не результат на рынке. Программа не скачивает данные и не отправляет заявки.
 
