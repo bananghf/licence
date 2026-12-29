@@ -33,6 +33,15 @@ int OnInit()
    }
    if(EnableDemoOrders)
    {
+      for(int i = 0; i < PositionsTotal(); ++i)
+      {
+         if(PositionGetTicket(i) == 0) return INIT_FAILED;
+         if(PositionGetInteger(POSITION_MAGIC) == MAGIC && !Ours())
+         {
+            Print("Aurum: возобновите контроль на исходном символе ", PositionGetString(POSITION_SYMBOL));
+            return INIT_FAILED;
+         }
+      }
       if(!LoadSession())
       {
          Print("Aurum: состояние недоступно. Проверьте файл и другие экземпляры. Код ", GetLastError());
@@ -51,6 +60,13 @@ void OnDeinit(const int reason)
 {
    if(stateFile != INVALID_HANDLE) FileClose(stateFile);
    Comment("");
+}
+
+void OnTrade()
+{
+   if(!EnableDemoOrders || !AllowedAccount()) return;
+   MarkEquity(TimeCurrent(), AccountInfoDouble(ACCOUNT_EQUITY));
+   ExitRequired(true);
 }
 
 // A wider lookup distinguishes a quiet minute from an empty calendar.
@@ -104,7 +120,7 @@ void OnTick()
    if(EnableDemoOrders)
    {
       MarkEquity(now, AccountInfoDouble(ACCOUNT_EQUITY));
-      if(ExitRequired())
+      if(ExitRequired(lastBar == 0))
       {
          Comment("Aurum | СТОП: ", session.limits.hardStop ? "полная блокировка" : "дневной лимит / выход",
                  "\nПроверьте позиции и журнал. Разрешение торговли: ", CanSend());

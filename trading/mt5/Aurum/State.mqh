@@ -5,6 +5,7 @@ struct Session
    int version;
    Guard limits;
    datetime lastAttempt;
+   double lastBudget;
    bool flatten;
 };
 
@@ -56,7 +57,8 @@ bool LoadSession()
           session.version == 1 && session.limits.day > 0 &&
           MathIsValidNumber(session.limits.peak) && MathIsValidNumber(session.limits.dayStart) &&
           session.limits.peak >= session.limits.dayStart && session.limits.dayStart > 0 &&
-          session.lastAttempt >= 0;
+          session.lastAttempt >= 0 && MathIsValidNumber(session.lastBudget) &&
+          (session.lastAttempt == 0 || session.lastBudget > 0);
 }
 
 void MarkEquity(datetime now, double equity)

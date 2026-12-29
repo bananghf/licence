@@ -25,8 +25,31 @@ bool Ours()
    return PositionGetInteger(POSITION_MAGIC) == MAGIC && PositionGetString(POSITION_SYMBOL) == _Symbol;
 }
 
+bool SupportsProtection()
+{
+   long modes, expiry;
+   long required = SYMBOL_ORDER_MARKET | SYMBOL_ORDER_SL | SYMBOL_ORDER_TP;
+   return SymbolInfoInteger(_Symbol, SYMBOL_ORDER_MODE, modes) && (modes & required) == required &&
+          SymbolInfoInteger(_Symbol, SYMBOL_ORDER_GTC_MODE, expiry) && expiry != SYMBOL_ORDERS_DAILY;
+}
+
+// The deviation parameter is not a guarantee under market execution.
+// Re-price the newest position from its actual fill on trade events.
+bool FillWithinBudget()
+{
+   if(PositionGetInteger(POSITION_TIME) < session.lastAttempt) return true;
+   bool buy = PositionGetInteger(POSITION_TYPE) == POSITION_TYPE_BUY;
+   double stop = PositionGetDouble(POSITION_SL) + (buy ? -SlipPrice : SlipPrice);
+   double volume = PositionGetDouble(POSITION_VOLUME);
+   double entry = PositionGetDouble(POSITION_PRICE_OPEN);
+   double pnl;
+   return volume > 0 && entry > 0 && stop > 0 &&
+          OrderCalcProfit(buy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL, _Symbol, volume, entry, stop, pnl) &&
+          MathIsValidNumber(pnl) && -pnl + volume*CostPerLot <= session.lastBudget + 1e-8;
+}
+
 // Never close by symbol: on a hedging account that can target a manual trade.
-bool ExitRequired()
+bool ExitRequired(bool checkFill = false)
 {
    bool stopped = session.limits.hardStop || session.limits.dailyStop || storageFailure;
    bool found = false;
@@ -36,8 +59,10 @@ bool ExitRequired()
       if(ticket == 0) return true;
       if(!Ours()) continue;
       found = true;
-      if(PositionGetDouble(POSITION_SL) <= 0 || PositionGetDouble(POSITION_TP) <= 0)
+      if(!session.limits.hardStop && (PositionGetDouble(POSITION_SL) <= 0 ||
+         PositionGetDouble(POSITION_TP) <= 0 || (checkFill && !FillWithinBudget())))
       {
+         Print("Aurum: защита или риск исполнения вне допуска #", ticket);
          session.limits.hardStop = true;
          session.flatten = true;
          stopped = true;
@@ -84,6 +109,7 @@ bool Exposure(int side, double &reserved, int &count)
 
 string Enter(const Signal &signal, datetime bar)
 {
+   if(!SupportsProtection()) return "Контракт не поддерживает постоянные SL и TP";
    MqlTick quote;
    if(!SymbolInfoTick(_Symbol, quote) || quote.bid <= 0 || quote.time < bar || quote.time >= bar+60 ||
       !Tradable(quote.ask-quote.bid, signal.distance))
@@ -102,9 +128,10 @@ string Enter(const Signal &signal, datetime bar)
    double entry = side > 0 ? quote.ask : quote.bid;
    double tick = SymbolInfoDouble(_Symbol, SYMBOL_TRADE_TICK_SIZE);
    if(tick <= 0) return "Неизвестен шаг цены";
-   double distance = MathCeil(signal.distance/tick) * tick;
+   double ticks = MathCeil(signal.distance/tick - 1e-8);
+   double distance = ticks * tick;
    double sl = NormalizeDouble(entry - side*distance, _Digits);
-   double tp = NormalizeDouble(entry + side*MathCeil(distance*REWARD/tick)*tick, _Digits);
+   double tp = NormalizeDouble(entry + side*MathCeil(ticks*REWARD)*tick, _Digits);
    double minStop = SymbolInfoInteger(_Symbol, SYMBOL_TRADE_STOPS_LEVEL) * _Point;
    if(sl <= 0 || tp <= 0 || distance - (quote.ask-quote.bid) < minStop)
       return "Недопустимый стоп для этого контракта";
@@ -127,10 +154,11 @@ string Enter(const Signal &signal, datetime bar)
    if(!CanSend() || PositionsTotal() != count || OrdersTotal() != 0)
       return "Торговля выключена или позиции изменились";
    session.lastAttempt = quote.time; // also throttle rejected/ambiguous requests across restarts
+   session.lastBudget = budget;
    if(!SaveSession() || !CanSend()) return "Отправка заблокирована";
    bool sent = broker.PositionOpen(_Symbol, type, volume, entry, sl, tp, "Aurum demo");
    uint code = broker.ResultRetcode();
-   PrintFormat("Aurum M1 side=%d lots=%.8f entry=%f SL=%f TP=%f risk<=%.2f retcode=%u %s",
+   PrintFormat("Aurum M1 side=%d lots=%.8f entry=%f SL=%f TP=%f budget=%.2f retcode=%u %s",
                side, volume, entry, sl, tp, budget, code, broker.ResultRetcodeDescription());
    if(!sent || (code != TRADE_RETCODE_DONE && code != TRADE_RETCODE_DONE_PARTIAL))
       return "Нет подтверждения сделки, см. журнал";
