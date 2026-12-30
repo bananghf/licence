@@ -1,8 +1,9 @@
 package main
 
 import (
-	"bufio"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -12,75 +13,141 @@ import (
 	"github.com/compilyator/VNTU_GoLang/labs/Lab2Data/population"
 )
 
-func report(country string, count int, values []int) error {
-	series, err := analyzer.NewSeries(country, count, values)
-	if err != nil {
-		return err
+const help = `population-analyzer — варіант 9. Населення країни
+Показник: населення за рік, 500–100000 тис. осіб.
+Команди: analyze, help, version
+analyze --count N --subject КРАЇНА [--seed S]
+N: 5–100. Назва країни: 1–100 символів.
+Приклад: analyze --count 8 --subject "New Zealand" --seed 42`
+
+type source func(int, string, *int64) ([]int, error)
+
+func generate(n int, country string, seed *int64) ([]int, error) {
+	if seed == nil {
+		return population.Generate(n, country)
 	}
-	result, err := series.Analyze()
-	if err != nil {
-		return err
-	}
-	fmt.Println("Країна:", series.Country())
-	fmt.Println("Ряд (тис. осіб):", series.Values())
-	fmt.Println("Кількість:", count)
-	fmt.Println("Технічна сума:", result.Sum)
-	fmt.Println("Мінімум:", result.Min)
-	fmt.Println("Максимум:", result.Max)
-	fmt.Printf("Середнє: %.2f\n", result.Mean)
-	for i, n := range result.Categories {
-		fmt.Printf("%s: %d\n", analyzer.Size(i), n)
-	}
-	if len(result.Repeats) == 0 {
-		fmt.Println("Повторів немає")
-	}
-	for _, pair := range result.Repeats {
-		fmt.Printf("Повтор: %d × %d\n", pair.Value, pair.Times)
-	}
-	return nil
+	return population.GenerateWithSeed(n, country, *seed)
 }
 
-func readLine(in *bufio.Scanner, prompt string) (string, error) {
-	fmt.Println(prompt)
-	if in.Scan() {
-		return strings.TrimSpace(in.Text()), nil
-	}
-	if err := in.Err(); err != nil {
-		return "", err
-	}
-	return "", fmt.Errorf("введення перервано")
+type options struct {
+	count   int
+	country string
+	seed    *int64
 }
 
-func run() error {
-	fmt.Println("Варіант 9. Населення країни за рік (500–100000 тис. осіб)")
-	fmt.Println("Мала: 500–5000; середня: 5001–25000;")
-	fmt.Println("велика: 25001–60000; дуже велика: 60001–100000.")
-	in := bufio.NewScanner(os.Stdin)
-	line, err := readLine(in, "Кількість років (5–100):")
+func parse(args []string) (options, error) {
+	var opt options
+	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	seen := make(map[string]bool)
+	for _, key := range []string{"count", "subject", "seed"} {
+		fs.Func(key, key, func(value string) error {
+			if seen[key] {
+				return fmt.Errorf("повтор прапорця --%s", key)
+			}
+			seen[key] = true
+			switch key {
+			case "count":
+				n, err := strconv.Atoi(value)
+				if err != nil {
+					return fmt.Errorf("кількість не є цілим числом")
+				}
+				opt.count = n
+			case "subject":
+				opt.country = strings.TrimSpace(value)
+			case "seed":
+				s, err := strconv.ParseInt(value, 10, 64)
+				if err != nil {
+					return fmt.Errorf("потрібне ціле число int64")
+				}
+				opt.seed = &s
+			}
+			return nil
+		})
+	}
+	for i, arg := range args {
+		if arg == "--" {
+			return opt, fmt.Errorf("зайвий роздільник --")
+		}
+		if (arg == "--subject" || arg == "-subject") && i+1 < len(args) &&
+			strings.HasPrefix(args[i+1], "-") {
+			return opt, fmt.Errorf("для назви з дефісом вкажіть --subject=-Назва")
+		}
+	}
+	if err := fs.Parse(args); err != nil {
+		return opt, err
+	}
+	if fs.NArg() != 0 {
+		return opt, fmt.Errorf("зайві аргументи")
+	}
+	if !seen["count"] || !seen["subject"] {
+		return opt, fmt.Errorf("необхідні --count і --subject")
+	}
+	return opt, analyzer.Validate(opt.count, opt.country)
+}
+
+func run(args []string, out, diag io.Writer, load source) int {
+	if len(args) > 0 && args[0] == "--" {
+		args = args[1:]
+	}
+	if len(args) == 1 && args[0] == "version" {
+		fmt.Fprintln(out, "population-analyzer 1.0.0")
+		return 0
+	}
+	if (len(args) == 1 && args[0] == "help") ||
+		(len(args) == 2 && args[0] == "analyze" &&
+			(args[1] == "-h" || args[1] == "--help")) {
+		fmt.Fprintln(out, help)
+		return 0
+	}
+	if len(args) == 0 || args[0] != "analyze" {
+		fmt.Fprintln(diag, "Очікується analyze, help або version без зайвих аргументів")
+		return 2
+	}
+	opt, err := parse(args[1:])
 	if err != nil {
-		return err
+		fmt.Fprintln(diag, "Помилка аргументів:", err)
+		return 2
 	}
-	count, err := strconv.Atoi(line)
+	values, err := load(opt.count, opt.country, opt.seed)
 	if err != nil {
-		return fmt.Errorf("введіть ціле число від 5 до 100")
+		fmt.Fprintln(diag, "Помилка генерації:", err)
+		return 1
 	}
-	country, err := readLine(in, "Назва країни:")
+	series, err := analyzer.NewSeries(opt.country, opt.count, values)
 	if err != nil {
-		return err
+		fmt.Fprintln(diag, "Помилка даних:", err)
+		return 1
 	}
-	if err := analyzer.Validate(count, country); err != nil {
-		return err
-	}
-	values, err := population.Generate(count, country)
+	report, err := series.Analyze()
 	if err != nil {
-		return fmt.Errorf("генерація: %w", err)
+		fmt.Fprintln(diag, "Помилка аналізу:", err)
+		return 1
 	}
-	return report(country, count, values)
+	printReport(out, series, report)
+	return 0
+}
+
+func printReport(out io.Writer, s analyzer.Series, r analyzer.Report) {
+	values := s.Values()
+	fmt.Fprintln(out, "Країна:", s.Country())
+	fmt.Fprintln(out, "Ряд (тис. осіб):", values)
+	fmt.Fprintln(out, "Кількість:", len(values))
+	fmt.Fprintln(out, "Технічна сума:", r.Sum)
+	fmt.Fprintln(out, "Мінімум:", r.Min)
+	fmt.Fprintln(out, "Максимум:", r.Max)
+	fmt.Fprintf(out, "Середнє: %.2f\n", r.Mean)
+	for i, count := range r.Categories {
+		fmt.Fprintf(out, "%s: %d\n", analyzer.Size(i), count)
+	}
+	if len(r.Repeats) == 0 {
+		fmt.Fprintln(out, "Повторів немає")
+	}
+	for _, pair := range r.Repeats {
+		fmt.Fprintf(out, "Повтор: %d × %d\n", pair.Value, pair.Times)
+	}
 }
 
 func main() {
-	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "Помилка:", err)
-		os.Exit(1)
-	}
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, generate))
 }
