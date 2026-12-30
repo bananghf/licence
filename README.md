@@ -15,7 +15,10 @@ go build -o analyzer .
 ./analyzer analyze --mode online --count 20 --subject "New Zealand" --seed 42 --save dataset.json
 ./analyzer analyze --mode offline
 ./analyzer analyze --mode offline --input dataset.json --report report-offline.html
+./analyzer analyze --mode offline --input dataset.json --json-report summary.json
 ```
+
+`--json-report` працює лише в `offline`. Файл містить країну, загальну кількість років і кількість років у кожній із чотирьох категорій, включно з нульовими. Шлях задає користувач. Наявний файл не перезаписується.
 
 Типовий режим — `online`. Типовий вхідний файл offline — `dataset.json` у поточному каталозі, а не біля вихідного коду.
 

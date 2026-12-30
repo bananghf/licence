@@ -61,6 +61,38 @@ func Encode(doc Document) ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
+// CategoryYears — частота однієї категорії, включно з нулем.
+type CategoryYears struct {
+	Name  string `json:"name"`
+	Years int    `json:"years"`
+}
+
+// Summary — окремий JSON-звіт offline-аналізу.
+type Summary struct {
+	Country    string          `json:"country"`
+	Years      int             `json:"years"`
+	Categories []CategoryYears `json:"categories"`
+}
+
+func EncodeSummary(country string, years int, result analyzer.Report) ([]byte, error) {
+	summary := Summary{
+		Country:    country,
+		Years:      years,
+		Categories: make([]CategoryYears, 0, 4),
+	}
+	for i, years := range result.Categories {
+		summary.Categories = append(summary.Categories, CategoryYears{
+			Name:  analyzer.Size(i).String(),
+			Years: years,
+		})
+	}
+	data, err := json.MarshalIndent(summary, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
 func Load(path string) (Document, analyzer.Series, error) {
 	f, err := os.Open(path)
 	if err != nil {

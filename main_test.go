@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"population-analyzer/dataset"
 )
 
 func fixedNow() time.Time {
@@ -128,6 +130,73 @@ func TestOnlineSaveAndOfflineReload(t *testing.T) {
 	html, err := os.ReadFile(htmlPath)
 	if err != nil || !strings.Contains(string(html), "47787.50") || !strings.Contains(string(html), "Ukraine") {
 		t.Fatalf("html report mismatch: %v", err)
+	}
+}
+
+func TestOfflineJSONReport(t *testing.T) {
+	dir := t.TempDir()
+	jsonPath := filepath.Join(dir, "dataset.json")
+	summaryPath := filepath.Join(dir, "summary.json")
+	values := []int{500, 600, 700, 800, 900}
+	doc := dataset.New("Ukraine", values, nil, fixedNow())
+	raw, err := dataset.Encode(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(jsonPath, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	load := func(int, string, *int64) ([]int, error) {
+		calls++
+		return nil, errors.New("generator must stay unused")
+	}
+	var out, diag bytes.Buffer
+	code := run([]string{"analyze", "--mode", "offline", "--input", jsonPath, "--json-report", summaryPath}, &out, &diag, load, fixedNow)
+	if code != 0 || calls != 0 {
+		t.Fatalf("offline json report failed: %d calls=%d %s", code, calls, diag.String())
+	}
+	got, err := os.ReadFile(summaryPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(got)
+	for _, want := range []string{
+		`"country": "Ukraine"`,
+		`"years": 5`,
+		`"name": "Мала"`,
+		`"years": 5`,
+		`"name": "Середня"`,
+		`"name": "Велика"`,
+		`"name": "Дуже велика"`,
+		`"years": 0`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("summary missing %q: %s", want, text)
+		}
+	}
+}
+
+func TestOfflineJSONReportRejectsOnlineAndBadInput(t *testing.T) {
+	dir := t.TempDir()
+	summaryPath := filepath.Join(dir, "summary.json")
+	var out, diag bytes.Buffer
+	code := run([]string{"analyze", "--count=5", "--subject=Ukraine", "--json-report", summaryPath}, &out, &diag, generate, fixedNow)
+	if code != 2 || !strings.Contains(diag.String(), "offline") {
+		t.Fatalf("online json-report: want 2, got %d %s", code, diag.String())
+	}
+	bad := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(bad, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	diag.Reset()
+	code = run([]string{"analyze", "--mode", "offline", "--input", bad, "--json-report", summaryPath}, &out, &diag, generate, fixedNow)
+	if code != 1 {
+		t.Fatalf("bad input: want 1, got %d %s", code, diag.String())
+	}
+	if _, err := os.Stat(summaryPath); !os.IsNotExist(err) {
+		t.Fatal("json report was written for bad input")
 	}
 }
 

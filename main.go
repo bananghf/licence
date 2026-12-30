@@ -29,8 +29,9 @@ online (типовий режим):
   --save і --report створюють лише новий файл. Наявний файл не перезаписується.
 
 offline:
-  analyze --mode offline [--input PATH] [--report PATH]
+  analyze --mode offline [--input PATH] [--report PATH] [--json-report PATH]
   Типовий вхідний файл: dataset.json у поточному каталозі.
+  --json-report записує окремий JSON-звіт: країна, кількість років і частоти чотирьох категорій.
   --count, --subject, --seed і --save в offline заборонені.
   Генератор в offline не викликається.
 
@@ -46,14 +47,15 @@ func generate(n int, country string, seed *int64) ([]int, error) {
 }
 
 type options struct {
-	mode    string
-	count   int
-	country string
-	seed    *int64
-	save    string
-	input   string
-	report  string
-	seen    map[string]bool
+	mode       string
+	count      int
+	country    string
+	seed       *int64
+	save       string
+	input      string
+	report     string
+	jsonReport string
+	seen       map[string]bool
 }
 
 func parse(args []string) (options, error) {
@@ -88,10 +90,12 @@ func parse(args []string) (options, error) {
 			opt.input = value
 		case "report":
 			opt.report = value
+		case "json-report":
+			opt.jsonReport = value
 		}
 		return nil
 	}
-	for _, key := range []string{"mode", "count", "subject", "seed", "save", "input", "report"} {
+	for _, key := range []string{"mode", "count", "subject", "seed", "save", "input", "report", "json-report"} {
 		key := key
 		fs.Func(key, key, func(value string) error { return mark(key, value) })
 	}
@@ -112,7 +116,7 @@ func parse(args []string) (options, error) {
 	if opt.mode != "online" && opt.mode != "offline" {
 		return opt, fmt.Errorf("невідомий режим")
 	}
-	for _, key := range []string{"save", "input", "report"} {
+	for _, key := range []string{"save", "input", "report", "json-report"} {
 		if opt.seen[key] {
 			var path string
 			switch key {
@@ -122,6 +126,8 @@ func parse(args []string) (options, error) {
 				path = opt.input
 			case "report":
 				path = opt.report
+			case "json-report":
+				path = opt.jsonReport
 			}
 			if strings.TrimSpace(path) == "" {
 				return opt, fmt.Errorf("порожній шлях --%s", key)
@@ -131,6 +137,9 @@ func parse(args []string) (options, error) {
 	if opt.mode == "online" {
 		if opt.seen["input"] {
 			return opt, fmt.Errorf("--input заборонений в online")
+		}
+		if opt.seen["json-report"] {
+			return opt, fmt.Errorf("--json-report дозволений лише в offline")
 		}
 		if !opt.seen["count"] || !opt.seen["subject"] {
 			return opt, fmt.Errorf("необхідні --count і --subject")
@@ -147,6 +156,12 @@ func parse(args []string) (options, error) {
 	}
 	if opt.seen["save"] && opt.seen["report"] && samePath(opt.save, opt.report) {
 		return opt, fmt.Errorf("--save і --report вказують на один шлях")
+	}
+	if opt.seen["json-report"] && opt.seen["input"] && samePath(opt.jsonReport, opt.input) {
+		return opt, fmt.Errorf("--json-report і --input вказують на один шлях")
+	}
+	if opt.seen["json-report"] && opt.seen["report"] && samePath(opt.jsonReport, opt.report) {
+		return opt, fmt.Errorf("--json-report і --report вказують на один шлях")
 	}
 	return opt, nil
 }
@@ -208,7 +223,7 @@ func run(args []string, out, diag io.Writer, load source, now func() time.Time) 
 	}
 	printReport(out, series, result)
 
-	var jsonBytes, htmlBytes []byte
+	var jsonBytes, htmlBytes, summaryBytes []byte
 	if opt.seen["save"] {
 		jsonBytes, err = dataset.Encode(doc)
 		if err != nil {
@@ -221,6 +236,13 @@ func run(args []string, out, diag io.Writer, load source, now func() time.Time) 
 		htmlBytes, err = report.Bytes(view)
 		if err != nil {
 			fmt.Fprintln(diag, "Помилка шаблону:", err)
+			return 1
+		}
+	}
+	if opt.seen["json-report"] {
+		summaryBytes, err = dataset.EncodeSummary(series.Country(), len(series.Values()), result)
+		if err != nil {
+			fmt.Fprintln(diag, "Помилка JSON-звіту:", err)
 			return 1
 		}
 	}
@@ -240,6 +262,13 @@ func run(args []string, out, diag io.Writer, load source, now func() time.Time) 
 			return 1
 		}
 		fmt.Fprintln(out, "Збережено HTML:", opt.report)
+	}
+	if opt.seen["json-report"] {
+		if err := files.WriteNew(opt.jsonReport, summaryBytes); err != nil {
+			fmt.Fprintln(diag, "Помилка запису:", err)
+			return 1
+		}
+		fmt.Fprintln(out, "Збережено JSON-звіт:", opt.jsonReport)
 	}
 	return 0
 }
