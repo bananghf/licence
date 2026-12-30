@@ -25,6 +25,9 @@ func TestCommands(t *testing.T) {
 		{"double", []string{"analyze", "--count=8", "--count=5"}, 2, "повтор"},
 		{"blank", []string{"analyze", "--subject=   ", "--count=5"}, 2, "назва"},
 		{"badCount", []string{"analyze", "--subject=A", "--count=4"}, 2, "кількість"},
+		{"helpThreshold", []string{"help"}, 0, "--threshold"},
+		{"badThreshold", []string{"analyze", "--count=5", "--subject=A", "--threshold=499"}, 2, "поріг"},
+		{"textThreshold", []string{"analyze", "--count=5", "--subject=A", "--threshold=abc"}, 2, "цілим"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, diag bytes.Buffer
@@ -95,5 +98,19 @@ func TestFixedSeed(t *testing.T) {
 	if code != 0 || diag.Len() != 0 || !strings.Contains(out.String(), want) ||
 		!strings.Contains(out.String(), "Середнє: 47787.50") {
 		t.Fatalf("want 0 and %q, mean 47787.50; got %d %q %q", want, code, out.String(), diag.String())
+	}
+	if strings.Contains(out.String(), "не менше") {
+		t.Fatalf("threshold line printed without --threshold: %q", out.String())
+	}
+}
+
+func TestThreshold(t *testing.T) {
+	var out, diag bytes.Buffer
+	args := []string{"analyze", "--count=8", "--subject=Ukraine", "--seed=42", "--threshold=42000"}
+	code := run(args, &out, &diag, generate)
+	// 39400 < 42000; 69900, 91500, 42000, 76000, 42000 are not below the threshold.
+	want := "Років із населенням не менше 42000 тис. осіб: 5"
+	if code != 0 || diag.Len() != 0 || !strings.Contains(out.String(), want) {
+		t.Fatalf("want 0 and %q; got %d %q %q", want, code, out.String(), diag.String())
 	}
 }
