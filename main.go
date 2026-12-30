@@ -4,101 +4,38 @@ import (
 	"bufio"
 	"fmt"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
+
+	"population-analyzer/analyzer"
 
 	"github.com/compilyator/VNTU_GoLang/labs/Lab2Data/population"
 )
 
-var labels = []string{"Мала", "Середня", "Велика", "Дуже велика"}
-
-func category(v int) string {
-	switch {
-	case v <= 5000:
-		return labels[0]
-	case v <= 25000:
-		return labels[1]
-	case v <= 60000:
-		return labels[2]
-	default:
-		return labels[3]
-	}
-}
-
-// У кожній парі записано значення і кількість його появ.
-func byLoop(values []int) [][2]int {
-	var result [][2]int
-	for i, v := range values {
-		total := 0
-		first := true
-		for j, other := range values {
-			if v == other {
-				total++
-				if j < i {
-					first = false
-				}
-			}
-		}
-		if first && total > 1 {
-			result = append(result, [2]int{v, total})
-		}
-	}
-	return result
-}
-
-func byMap(values []int) [][2]int {
-	freq := make(map[int]int)
-	for _, v := range values {
-		freq[v]++
-	}
-	var result [][2]int
-	for _, v := range values {
-		if freq[v] > 1 {
-			result = append(result, [2]int{v, freq[v]})
-			delete(freq, v)
-		}
-	}
-	return result
-}
-
 func report(country string, count int, values []int) error {
-	if count < 5 || count > 100 || len(values) != count {
-		return fmt.Errorf("отримано %d значень замість %d", len(values), count)
+	series, err := analyzer.NewSeries(country, count, values)
+	if err != nil {
+		return err
 	}
-	for i, v := range values {
-		if v < 500 || v > 100000 {
-			return fmt.Errorf("значення № %d поза діапазоном: %d", i+1, v)
-		}
+	result, err := series.Analyze()
+	if err != nil {
+		return err
 	}
-	low, high, sum := values[0], values[0], 0
-	bins := make(map[string]int)
-	for _, v := range values {
-		low = min(low, v)
-		high = max(high, v)
-		sum += v
-		bins[category(v)]++
-	}
-	pairs := byLoop(values)
-	if !slices.Equal(pairs, byMap(values)) {
-		return fmt.Errorf("результати пошуку повторів різні")
-	}
-	fmt.Println("Країна:", country)
-	fmt.Println("Ряд (тис. осіб):", values)
+	fmt.Println("Країна:", series.Country())
+	fmt.Println("Ряд (тис. осіб):", series.Values())
 	fmt.Println("Кількість:", count)
-	fmt.Println("Технічна сума:", sum)
-	fmt.Println("Мінімум:", low)
-	fmt.Println("Максимум:", high)
-	fmt.Printf("Середнє: %.2f\n", float64(sum)/float64(count))
-	for _, label := range labels {
-		fmt.Printf("%s: %d\n", label, bins[label])
+	fmt.Println("Технічна сума:", result.Sum)
+	fmt.Println("Мінімум:", result.Min)
+	fmt.Println("Максимум:", result.Max)
+	fmt.Printf("Середнє: %.2f\n", result.Mean)
+	for i, n := range result.Categories {
+		fmt.Printf("%s: %d\n", analyzer.Size(i), n)
 	}
-	fmt.Println("Вкладені цикли і map: результати збігаються")
-	if len(pairs) == 0 {
+	if len(result.Repeats) == 0 {
 		fmt.Println("Повторів немає")
 	}
-	for _, pair := range pairs {
-		fmt.Printf("Повтор: %d × %d\n", pair[0], pair[1])
+	for _, pair := range result.Repeats {
+		fmt.Printf("Повтор: %d × %d\n", pair.Value, pair.Times)
 	}
 	return nil
 }
@@ -124,15 +61,15 @@ func run() error {
 		return err
 	}
 	count, err := strconv.Atoi(line)
-	if err != nil || count < 5 || count > 100 {
+	if err != nil {
 		return fmt.Errorf("введіть ціле число від 5 до 100")
 	}
 	country, err := readLine(in, "Назва країни:")
 	if err != nil {
 		return err
 	}
-	if country == "" {
-		return fmt.Errorf("назва країни порожня")
+	if err := analyzer.Validate(count, country); err != nil {
+		return err
 	}
 	values, err := population.Generate(count, country)
 	if err != nil {
